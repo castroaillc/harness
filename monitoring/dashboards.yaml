@@ -1,0 +1,10 @@
+apiVersion: 1
+
+providers:
+  - name: harness
+    type: file
+    # Edit the JSON files instead: changes made in Grafana would be lost
+    allowUiUpdates: false
+    updateIntervalSeconds: 10
+    options:
+      path: /otel-lgtm/harness-dashboards

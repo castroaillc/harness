@@ -34,6 +34,21 @@ services:
       postgres:
         condition: service_healthy
 
+  # Grafana with storage for traces and metrics. Meant for development: anyone who can open it is an admin.
+  monitoring:
+    image: grafana/otel-lgtm:0.44.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3002}:3000"
+      - "127.0.0.1:${OTLP_PORT:-4318}:4318"
+    environment:
+      # Without these, the first chat after each API restart is missed and totals are estimates
+      PROMETHEUS_EXTRA_ARGS: --enable-feature=created-timestamp-zero-ingestion,promql-extended-range-selectors
+    volumes:
+      - monitoring_data:/data
+      - ./monitoring/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/harness.yaml:ro
+      - ./monitoring/dashboards:/otel-lgtm/harness-dashboards:ro
+
 configs:
   # Pre-registers the database in pgAdmin (only read on first startup)
   pgadmin_servers:
@@ -55,3 +70,4 @@ configs:
 volumes:
   postgres_data:
   pgadmin_data:
+  monitoring_data:

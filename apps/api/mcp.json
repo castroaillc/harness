@@ -1,0 +1,24 @@
+{
+    "mcpServers": {
+        "blender": {
+            "name": "Blender",
+            "command": "uvx",
+            "args": [
+                "--from",
+                "git+https://projects.blender.org/lab/blender_mcp.git@dbbf836ad4b1025f14a2b3b504c43903f39e0b04#subdirectory=mcp",
+                "blender-mcp"
+            ],
+            "instructions": "Always use the tools to look at the scene or change it. Never describe it from memory. After changing something, check the result.\n\nIn code for execute_blender_code, `result` must be a dict, for example `result = {\"done\": True}`. A string or a Blender object is an error. When code fails, everything before the failing line has already run, so look at the scene before trying again.\n\nCalls that are easy to get wrong:\n- Delete an object: `bpy.data.objects.remove(obj, do_unlink=True)`\n- Add a box: `bpy.ops.mesh.primitive_cube_add(size=1, location=(x, y, z))`, then `obj = bpy.context.active_object` and `obj.scale = (width, depth, height)`. The location is its center.\n- Color an object: `mat = bpy.data.materials.new(\"Name\")`, `mat.use_nodes = True`, `mat.node_tree.nodes[\"Principled BSDF\"].inputs[\"Base Color\"].default_value = (r, g, b, 1)`, `obj.data.materials.append(mat)`\n- Rotate: `obj.rotation_euler = (x, y, z)`, in radians\n\nFor anything else you aren't sure about, use search_api_docs first.",
+            "tools": {
+                "execute_blender_code": {},
+                "get_objects_summary": {},
+                "get_object_detail_summary": {},
+                "search_api_docs": {},
+                "get_python_api_docs": {},
+                "get_screenshot_of_area_as_image": {
+                    "fixedInput": { "area_ui_type": "VIEW_3D", "size_limit_in_bytes": 200000 }
+                }
+            }
+        }
+    }
+}
