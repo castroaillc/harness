@@ -20,6 +20,19 @@ pnpm --filter api db:migrate
 pnpm dev
 ```
 
+## Using it from other devices
+
+With `pnpm dev` running, start the HTTPS entry point in another terminal. Voice calls need HTTPS.
+
+```bash
+pnpm share
+```
+
+It prints the addresses to open and a `BETTER_AUTH_TRUSTED_ORIGINS` line. Put that line in `apps/api/.env` and restart `pnpm dev`,
+or signing in fails. The certificate is self-signed, so each browser shows a warning the first time.
+
+Use this only on a network you trust: anyone on it can reach the app and create an account.
+
 ## Commands
 
 Run these from the root. They cover every app and package that has the script.
