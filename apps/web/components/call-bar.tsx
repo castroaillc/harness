@@ -1,7 +1,14 @@
 "use client"
 
 import * as React from "react"
-import { MicIcon, MicOffIcon, PhoneOffIcon } from "lucide-react"
+import {
+  MicIcon,
+  MicOffIcon,
+  PhoneOffIcon,
+  SwitchCameraIcon,
+  VideoIcon,
+  VideoOffIcon,
+} from "lucide-react"
 
 import { Button } from "@workspace/ui/components/button"
 import {
@@ -12,6 +19,7 @@ import { cn } from "@workspace/ui/lib/utils"
 
 import { api } from "@/lib/client-api"
 import type { CallStatus, VoiceCall } from "@/lib/voice/call"
+import type { Camera } from "@/lib/voice/camera"
 
 const statusText: Record<CallStatus, string> = {
   connecting: "Connecting…",
@@ -36,11 +44,8 @@ export function CallBar({
   onVoiceChange: (voice: string) => void
   onHangUp: () => void
 }) {
-  const { status, muted, error, startedAt } = React.useSyncExternalStore(
-    call.subscribe,
-    call.getState,
-    call.getState
-  )
+  const { status, muted, error, startedAt, camera } =
+    React.useSyncExternalStore(call.subscribe, call.getState, call.getState)
   const [voices, setVoices] = React.useState<Voice[]>([])
   React.useEffect(() => {
     // Without the list, calls still work with the current voice
@@ -62,6 +67,9 @@ export function CallBar({
       aria-label="Voice call"
       className="flex flex-wrap items-center gap-3 rounded-3xl border bg-card p-4"
     >
+      {camera && (
+        <CameraView camera={camera} onSwitch={() => void call.switchCamera()} />
+      )}
       <span
         aria-hidden
         className="relative flex size-10 shrink-0 items-center justify-center"
@@ -122,6 +130,18 @@ export function CallBar({
           {muted ? <MicOffIcon /> : <MicIcon />}
         </Button>
       )}
+      {!failed && (
+        <Button
+          variant="outline"
+          size="icon-lg"
+          aria-label={camera ? "Turn camera off" : "Turn camera on"}
+          aria-pressed={camera !== null}
+          disabled={startedAt === null}
+          onClick={() => void call.setCamera(!camera)}
+        >
+          {camera ? <VideoIcon /> : <VideoOffIcon />}
+        </Button>
+      )}
       <Button
         variant="destructive"
         size="icon-lg"
@@ -131,6 +151,58 @@ export function CallBar({
         <PhoneOffIcon />
       </Button>
     </section>
+  )
+}
+
+function CameraView({
+  camera,
+  onSwitch,
+}: {
+  camera: Camera
+  onSwitch: () => void
+}) {
+  const [canSwitch, setCanSwitch] = React.useState(false)
+  React.useEffect(() => {
+    let current = true
+    void camera.getNextId().then((id) => {
+      if (current) setCanSwitch(id !== undefined)
+    })
+    return () => {
+      current = false
+    }
+  }, [camera])
+  const show = React.useCallback(
+    (element: HTMLDivElement | null) => {
+      element?.replaceChildren(camera.video)
+      // Moving a video on the page can pause it
+      if (element) void camera.video.play().catch(() => {})
+    },
+    [camera]
+  )
+
+  return (
+    <div className="relative w-full">
+      <div
+        ref={show}
+        role="img"
+        aria-label="Your camera"
+        className={cn(
+          "flex h-56 justify-center overflow-hidden rounded-2xl bg-black sm:h-72 [&>video]:h-full [&>video]:object-contain",
+          camera.mirrored && "-scale-x-100"
+        )}
+      />
+      {canSwitch && (
+        <Button
+          variant="secondary"
+          size="icon-sm"
+          aria-label="Switch camera"
+          className="absolute top-2 right-2"
+          onClick={onSwitch}
+        >
+          <SwitchCameraIcon />
+        </Button>
+      )}
+    </div>
   )
 }
 

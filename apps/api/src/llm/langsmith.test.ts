@@ -114,6 +114,17 @@ it("leaves out the conversation when content is turned off", async () => {
     expect(JSON.stringify(requests)).not.toMatch(/my-secret-prompt|Hello/);
 });
 
+it("never sends what the user's camera saw", async () => {
+    const { agent, body } = await connect("model-a");
+    const picture = { type: "file", mediaType: "image/jpeg", url: "data:image/jpeg;base64,cGljdHVyZQ==" };
+    const [message] = body.messages;
+    const messages = [{ ...message, parts: [picture, ...message!.parts] }];
+    await agent.post("/api/llm/chat").send({ ...body, messages }).expect(200);
+    await finishedRuns();
+    expect(JSON.stringify(provider.chats.at(-1)!.body)).toContain("cGljdHVyZQ==");
+    expect(JSON.stringify(requests)).not.toMatch(/cGljdHVyZQ|my-secret-prompt/);
+});
+
 it("sends tool calls, with their input and result only when content is on", async () => {
     mcpServers.fake = {
         name: "Fake",

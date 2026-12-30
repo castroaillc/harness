@@ -65,9 +65,24 @@ type ChatMessage = UIMessage<{ model?: string; finishReason?: string }>
 const transport = new DefaultChatTransport<ChatMessage>({
   api: "/api/llm/chat",
   prepareSendMessagesRequest: ({ messages, body }) => ({
-    body: { ...body, messages: withoutOldImages(messages) },
+    body: { ...body, messages: withoutOldPictures(withoutOldImages(messages)) },
   }),
 })
+
+type Picture = Extract<ChatMessage["parts"][number], { type: "file" }>
+
+const isPicture = (part: ChatMessage["parts"][number]): part is Picture =>
+  part.type === "file"
+
+/** The camera shows the present. Sending what it saw earlier would make every reply slower. */
+function withoutOldPictures(messages: ChatMessage[]): ChatMessage[] {
+  const latest = messages.filter(({ role }) => role === "user").at(-1)
+  return messages.map((message) =>
+    message === latest
+      ? message
+      : { ...message, parts: message.parts.filter((part) => !isPicture(part)) }
+  )
+}
 
 const finishNotes: Record<string, string> = {
   "tool-calls": "Stopped after many steps. Send “continue” to keep going.",
@@ -156,13 +171,22 @@ export function Chat({
   // Hangs up when leaving the page
   React.useEffect(() => () => call?.end(), [call])
 
-  async function sendSpeech(text: string, continued: boolean) {
+  async function sendSpeech(
+    text: string,
+    continued: boolean,
+    pictures: string[]
+  ) {
     await stop()
     // The stopped reply takes a moment to finish. Give up on it after two seconds.
     for (let i = 0; i < 100 && latest.current.busy; i++) {
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
     clearError()
+    let files = pictures.map((url) => ({
+      type: "file" as const,
+      mediaType: "image/jpeg",
+      url,
+    }))
     const { messages, options } = latest.current
     const index = messages.map(({ role }) => role).lastIndexOf("user")
     const previous = messages[index]
@@ -174,10 +198,11 @@ export function Chat({
       const before = previous.parts.map((part) =>
         part.type === "text" ? part.text : ""
       )
-      text = [...before, text].join(" ")
+      text = [...before, text].filter(Boolean).join(" ")
+      if (files.length === 0) files = previous.parts.filter(isPicture)
     }
     // Resolves when the reply is complete, so don't wait for it
-    void sendMessage({ text }, options)
+    void sendMessage({ text, files }, options)
   }
 
   function startCall() {
@@ -388,9 +413,19 @@ export function Chat({
 }
 
 function UserTurn({ message }: { message: ChatMessage }) {
+  // The last one shows what the user was talking about
+  const picture = message.parts.filter(isPicture).at(-1)
   return (
     <Message align="end">
       <MessageContent>
+        {picture && (
+          // eslint-disable-next-line @next/next/no-img-element -- a data URL has nothing to optimize
+          <img
+            src={picture.url}
+            alt="What your camera showed"
+            className="ml-auto max-h-40 rounded-2xl"
+          />
+        )}
         <Bubble align="end" variant="muted">
           <BubbleContent className="whitespace-pre-wrap">
             {message.parts.map((part) =>

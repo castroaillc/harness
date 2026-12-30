@@ -153,3 +153,14 @@ it("explains when a tool server can't start", async () => {
     expect(res.body.error.message).toContain("Couldn't start the Broken tools");
     expect(JSON.stringify(res.body)).not.toContain("no-such-command");
 });
+
+it("allows every account with *, and only listed ones without it", async () => {
+    const { agent } = await setUp({ allowed: false });
+    const count = async () => {
+        const { body } = await agent.get("/api/llm/tool-servers").expect(200);
+        return (Object.values(body)[0] as unknown[]).length;
+    };
+    expect(await count()).toBe(0);
+    env.TOOLS_ALLOWED_EMAILS = ["*"];
+    expect(await count()).toBeGreaterThan(0);
+});

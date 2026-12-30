@@ -1,0 +1,33 @@
+# HTTPS for the network. Certificates come from Caddy's own authority, which devices don't know, so browsers show a
+# warning until you accept it or install the authority's certificate (see the README).
+{
+	admin off
+	skip_install_trust
+	https_port {$HTTPS_PORT}
+	auto_https disable_redirects
+	# Browsers don't say which site they want when the address is an IP
+	default_sni {$SITE_IP}
+	pki {
+		ca local {
+			intermediate_lifetime 1825d
+		}
+	}
+}
+
+{$SITE_IP}, {$SITE_HOST}, localhost {
+	tls {
+		issuer internal {
+			# Browsers ask again whenever the certificate changes
+			lifetime 365d
+		}
+	}
+	handle /api/* {
+		reverse_proxy api:3001 {
+			# Replies and speech arrive while they are being made
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}

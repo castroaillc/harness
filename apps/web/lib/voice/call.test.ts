@@ -11,6 +11,22 @@ const mocks = vi.hoisted(() => ({
   vad: null as unknown as VadOptions,
   said: [] as string[],
   speaker: { paused: false, speaking: false, onChange: () => {} },
+  camera: { open: 0, taken: 0, lost: () => {}, error: null as Error | null },
+}))
+
+vi.mock("./camera", () => ({
+  Camera: {
+    open: async () => {
+      if (mocks.camera.error) throw mocks.camera.error
+      mocks.camera.open += 1
+      return {
+        capture: (size: number) => `${size}:${++mocks.camera.taken}`,
+        onLost: (listener: () => void) => (mocks.camera.lost = listener),
+        getNextId: async () => "other",
+        close: () => (mocks.camera.open -= 1),
+      }
+    },
+  },
 }))
 
 vi.mock("@ricky0123/vad-web", () => ({
@@ -54,7 +70,9 @@ vi.mock("./speaker", () => ({
 }))
 
 let heard = ""
-const onUserSpeech = vi.fn(async (_text: string, _continued: boolean) => {})
+const onUserSpeech = vi.fn(
+  async (_text: string, _continued: boolean, _pictures: string[]) => {}
+)
 let call: VoiceCall
 
 const chat = (
@@ -76,6 +94,7 @@ beforeEach(async () => {
   vi.useFakeTimers()
   onUserSpeech.mockClear()
   mocks.said = []
+  Object.assign(mocks.camera, { open: 0, taken: 0, error: null })
   Object.assign(mocks.speaker, { paused: false, speaking: false })
   vi.stubGlobal(
     "fetch",
@@ -100,7 +119,7 @@ it("greets the user, without reading what was written before", () => {
 
 it("sends what the user says and reads the reply once", async () => {
   await userSays("Hello there")
-  expect(onUserSpeech).toHaveBeenCalledWith("Hello there", false)
+  expect(onUserSpeech).toHaveBeenCalledWith("Hello there", false, [])
   mocks.said = []
   call.update(chat(null, { busy: true }))
   call.update(chat("Hi. How", { busy: true }))
@@ -116,7 +135,7 @@ it("stops for an interruption and never reads the rest", async () => {
   mocks.said = []
   await userSays("Stop")
   expect(mocks.speaker.speaking).toBe(false)
-  expect(onUserSpeech).toHaveBeenLastCalledWith("Stop", false)
+  expect(onUserSpeech).toHaveBeenLastCalledWith("Stop", false, [])
   // The rest arrives before the reply has really stopped
   call.update(chat("Once upon a time. There was a dragon. It"))
   expect(mocks.said).toEqual([])
@@ -141,10 +160,10 @@ it("joins what the user says after a short pause, unless they heard an answer", 
   // The answer to the first half arrives while they are talking
   call.update(chat("How tall what is?"))
   await userSays("the tower is")
-  expect(onUserSpeech).toHaveBeenLastCalledWith("the tower is", true)
+  expect(onUserSpeech).toHaveBeenLastCalledWith("the tower is", true, [])
   call.update(chat("It is tall.", { id: "2" }))
   await userSays("Thanks")
-  expect(onUserSpeech).toHaveBeenLastCalledWith("Thanks", false)
+  expect(onUserSpeech).toHaveBeenLastCalledWith("Thanks", false, [])
 })
 
 it("asks for approval once and doesn't take a spoken yes", async () => {
@@ -190,4 +209,48 @@ it("lets the user hear a new voice, but doesn't talk over a reply", async () => 
   expect(mocks.said).toHaveLength(1)
   call.setVoice("another")
   expect(mocks.said).toHaveLength(1)
+})
+
+it("sends the start, middle and end of what the camera saw while the user talked", async () => {
+  await call.setCamera(true)
+  mocks.vad.onSpeechRealStart()
+  vi.advanceTimersByTime(4000)
+  heard = "What is this?"
+  await mocks.vad.onSpeechEnd(new Float32Array(160))
+  expect(onUserSpeech).toHaveBeenLastCalledWith("What is this?", false, [
+    "512:1",
+    "512:3",
+    "768:6",
+  ])
+  // Nothing is taken while nobody talks
+  vi.advanceTimersByTime(5000)
+  expect(mocks.camera.taken).toBe(6)
+})
+
+it("sends no pictures when the camera is turned off while the user talks", async () => {
+  await call.setCamera(true)
+  mocks.vad.onSpeechRealStart()
+  await call.setCamera(false)
+  heard = "Never mind"
+  await mocks.vad.onSpeechEnd(new Float32Array(160))
+  expect(onUserSpeech).toHaveBeenLastCalledWith("Never mind", false, [])
+})
+
+it("releases the camera when switching, when it is lost and when the call ends", async () => {
+  await call.setCamera(true)
+  await call.switchCamera()
+  expect(mocks.camera.open).toBe(1)
+  mocks.camera.lost()
+  expect(call.getState().camera).toBeNull()
+  mocks.camera.open = 0
+  await call.setCamera(true)
+  call.end()
+  expect(mocks.camera.open).toBe(0)
+})
+
+it("keeps the call going when the camera is not allowed", async () => {
+  mocks.camera.error = new DOMException("", "NotAllowedError")
+  await call.setCamera(true)
+  expect(call.getState()).toMatchObject({ camera: null, status: "speaking" })
+  expect(call.getState().error).toContain("Allow this site to use your camera")
 })

@@ -5,11 +5,27 @@ description = "Local speech recognition and speech for voice calls"
 requires-python = "==3.12.*"
 dependencies = [
     "fastapi>=0.121",
-    "mlx-audio==0.6.13",
+    "num2words>=0.5.14",
+    "numpy",
+    "onnx-asr[cpu,hub]==0.13.0",
+    "pocket-tts==4.0.1",
+    # pocket-tts doesn't work with version 1 yet
+    "tokenizers<0.23",
+    "torch>=2.16",
     "uvicorn>=0.38",
 ]
 
 [tool.uv]
 package = false
+environments = ["sys_platform == 'linux'"]
 # Skip releases from the last few days
 exclude-newer = "2026-12-25T00:00:00Z"
+
+[tool.uv.sources]
+# Without it, Linux gets several GB of NVIDIA libraries
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

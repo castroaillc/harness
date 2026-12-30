@@ -5,7 +5,7 @@
   "scripts": {
     "build": "turbo build",
     "dev": "turbo dev",
-    "voice": "pnpm --filter voice start",
+    "share": "pnpm --filter web share",
     "lint": "turbo lint",
     "format": "turbo format",
     "typecheck": "turbo typecheck",

@@ -54,7 +54,13 @@ const partSchema = z.union([
             })
             .optional(),
     }),
-    // Dropped below. Files matter most: the SDK would download any URL they contain.
+    // A picture from the camera. The size limit is about 750 KB.
+    z.object({
+        type: z.literal("file"),
+        mediaType: z.literal("image/jpeg"),
+        url: z.string().max(1_000_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/),
+    }),
+    // Dropped below. Other files matter most: the SDK would download any URL they contain.
     z.object({ type: z.string() }).transform(() => null),
 ]);
 
@@ -83,12 +89,22 @@ type ChatOptions = {
     voice?: boolean | undefined;
 };
 
-const withoutThinking = { providerOptions: { ollama: { reasoningEffort: "none" } } };
+/** For providers that run small models, by name. */
+const withoutThinking = {
+    providerOptions: {
+        ollama: { reasoningEffort: "none" },
+        docker: { chat_template_kwargs: { enable_thinking: false } },
+    },
+};
 
 const voiceInstructions = `You are on a voice call. What you write is read aloud, and what the user says is transcribed, so it can contain mistakes.
 Talk like a person on the phone: usually one to three short sentences, then let the user speak. No lists, headings, tables, emoji or links.
 Give code or long details only when asked. They appear on the user's screen and aren't read aloud.
 If something you heard makes no sense, ask.`;
+
+const cameraInstructions = `The user's camera is on. The pictures in their last message were taken while they were talking, oldest first, so differences between them show movement.
+Use them to understand what the user means or shows you, as if you were on a video call. Don't mention pictures or frames, and don't describe what you see unless it matters for the answer.
+If something is too blurry, dark or far away to be sure, say so and ask them to move it closer.`;
 
 /** How models use tools. The evals use this too, so they test what the chat does. */
 export function getToolSettings(toolServer: Pick<ToolServer, "tools" | "instructions">, { provider }: ProviderSettings) {
@@ -99,7 +115,7 @@ export function getToolSettings(toolServer: Pick<ToolServer, "tools" | "instruct
         // Stops a confused model from calling tools forever
         stopWhen: isStepCount(15),
         // Small local models can think for minutes before each call, and did no better for it in tests
-        ...(provider === "ollama" && withoutThinking),
+        ...(provider in withoutThinking.providerOptions && withoutThinking),
     };
 }
 
@@ -154,12 +170,15 @@ async function streamReply(
             parts: parts.filter((part) => {
                 if (part === null) return false;
                 if (part.type === "reasoning") return sameModel;
+                if (part.type === "file") return role === "user";
                 // Some providers reject tool calls in the history when no tools are sent
                 if (part.type === "dynamic-tool") return toolServer !== undefined;
                 return true;
             }),
         }))
         .filter((message) => message.parts.some((part) => part?.type !== "step-start")) as UIMessage[];
+
+    const hasPictures = history.findLast(({ role }) => role === "user")?.parts.some(({ type }) => type === "file") ?? false;
 
     // Stop generating when the user presses stop or leaves
     const abort = new AbortController();
@@ -183,14 +202,15 @@ async function streamReply(
             experimental_toolApprovalSecret: getApprovalSecret(getAuth(req).user.id),
         }),
         ...(voice && {
-            instructions: [toolServer?.instructions, voiceInstructions].filter(Boolean).join("\n\n"),
+            instructions: [toolServer?.instructions, voiceInstructions, hasPictures && cameraInstructions].filter(Boolean).join("\n\n"),
             // On a call, thinking is a long silence
-            ...(settings.provider === "ollama" && withoutThinking),
+            ...(settings.provider in withoutThinking.providerOptions && withoutThinking),
         }),
         abortSignal: abort.signal,
         telemetry: {
             functionId: "chat",
-            recordInputs: env.LLM_TRACE_CONTENT,
+            // What the camera sees is private, and LangSmith is a cloud service
+            recordInputs: env.LLM_TRACE_CONTENT && !hasPictures,
             recordOutputs: env.LLM_TRACE_CONTENT,
             integrations: getTelemetryIntegrations({
                 user_id: getAuth(req).user.id,

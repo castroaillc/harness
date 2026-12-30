@@ -29,7 +29,7 @@ async function callVoiceServer(
     } catch (error) {
         if (dropped?.aborted) throw new HttpError(422, "Cancelled");
         req.log.warn({ err: error }, "Voice server unreachable");
-        throw new HttpError(422, "The voice server isn't running. Start it with: pnpm voice");
+        throw new HttpError(422, "The voice server isn't running. Start it with: docker compose up -d voice");
     }
     if (!res.ok) {
         req.log.warn({ status: res.status, body: (await res.text()).slice(0, 500) }, "Voice server failed");
@@ -79,7 +79,7 @@ voiceRouter.post("/speak", async (req, res) => {
         dropped.signal,
     );
     const sampleRate = answer.headers.get("x-sample-rate");
-    if (!answer.body || !sampleRate) throw new HttpError(422, "The voice server is outdated. Restart it with: pnpm voice");
+    if (!answer.body || !sampleRate) throw new HttpError(422, "The voice server is outdated. Rebuild it with: docker compose up -d --build voice");
     res.type("audio/pcm").set("X-Sample-Rate", sampleRate);
     try {
         await pipeline(Readable.fromWeb(answer.body as ReadableStream), res);

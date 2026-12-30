@@ -223,6 +223,25 @@ describe("chat", () => {
         expect(JSON.stringify(provider.chats.at(-1)!.body)).not.toContain("internal.png");
     });
 
+    it("passes camera pictures on, and explains them to the model", async () => {
+        const { agent } = await signUp();
+        const { id } = await connect(agent);
+        const message = userMessage("What is this?");
+        const send = async (url: string, mediaType = "image/jpeg") => {
+            const messages = [{ ...message, parts: [{ type: "file", mediaType, url }, ...message.parts] }];
+            await agent.post("/api/llm/chat").send({ connectionId: id, messages, voice: true }).expect(200);
+            return JSON.stringify(provider.chats.at(-1)!.body);
+        };
+        const sent = await send("data:image/jpeg;base64,/9j/4AAQ");
+        expect(sent).toContain("/9j/4AAQ");
+        expect(sent).toContain("camera is on");
+        for (const url of ["https://example.com/a.jpg", "data:image/svg+xml;base64,AAAA", "data:image/jpeg;base64,AA AA"]) {
+            const other = await send(url);
+            expect(other).not.toContain("image_url");
+            expect(other).not.toContain("camera is on");
+        }
+    });
+
     it("rejects system messages from the client and empty conversations", async () => {
         const { agent } = await signUp();
         const { id } = await connect(agent);

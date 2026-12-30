@@ -1,8 +1,9 @@
-import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { createHash, randomUUID } from "node:crypto";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { llmConnection } from "../db/schema.js";
 import { decrypt, encrypt } from "../lib/crypto.js";
+import { env } from "../lib/env.js";
 import { HttpError } from "../lib/http.js";
 import { isAvailable, type ProviderSettings } from "./providers.js";
 
@@ -27,7 +28,9 @@ export function toSettings(row: ConnectionRow): ProviderSettings {
             throw new HttpError(409, "The saved API key can't be read any more. Enter it again in Models.");
         }
     }
-    return { provider: row.provider, baseUrl: row.baseUrl, apiKey };
+    // The address differs between production and development, which share a database
+    const baseUrl = row.provider === "docker" ? env.DOCKER_MODEL_URL : row.baseUrl;
+    return { provider: row.provider, baseUrl, apiKey };
 }
 
 export function listConnections(userId: string): Promise<ConnectionRow[]> {
@@ -44,6 +47,39 @@ export async function getConnection(userId: string, id: string): Promise<Connect
     const [row] = await db.select().from(llmConnection).where(ownedBy(userId, id));
     if (!row) throw new HttpError(404, "Model connection not found");
     return row;
+}
+
+/** Always the same for a user, so that two requests at once can't add it twice. */
+function dockerConnectionId(userId: string): string {
+    const hash = createHash("sha256").update(`docker-model:${userId}`).digest("hex");
+    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
+/**
+ * Gives the user the model that docker-compose.yml runs, as their default. Later calls only keep the model up to date,
+ * so the user can choose another default.
+ */
+export async function ensureDockerConnection(userId: string): Promise<void> {
+    const model = env.DOCKER_MODEL;
+    if (!model) return;
+    const id = dockerConnectionId(userId);
+    const values = { name: `${model.split("/").at(-1)} (Docker)`, model };
+    await db.transaction(async (tx) => {
+        const added = await tx
+            .insert(llmConnection)
+            .values({ ...values, id, userId, provider: "docker" })
+            .onConflictDoNothing()
+            .returning();
+        if (added.length === 0) {
+            await tx.update(llmConnection).set(values).where(and(eq(llmConnection.id, id), ne(llmConnection.model, model)));
+            return;
+        }
+        await tx
+            .update(llmConnection)
+            .set({ isDefault: false })
+            .where(and(eq(llmConnection.userId, userId), eq(llmConnection.isDefault, true)));
+        await tx.update(llmConnection).set({ isDefault: true }).where(eq(llmConnection.id, id));
+    });
 }
 
 /** The user's first connection becomes the default. */
@@ -87,6 +123,9 @@ export async function updateConnection(
 
 /** If the default is deleted, the newest remaining connection takes over. */
 export async function deleteConnection(userId: string, id: string): Promise<void> {
+    if (env.DOCKER_MODEL && id === dockerConnectionId(userId)) {
+        throw new HttpError(422, "This model comes with the app. To use another one, make that the default.");
+    }
     await db.transaction(async (tx) => {
         const [deleted] = await tx.delete(llmConnection).where(ownedBy(userId, id)).returning();
         if (!deleted) throw new HttpError(404, "Model connection not found");

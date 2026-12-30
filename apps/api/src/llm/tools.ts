@@ -18,6 +18,8 @@ const configSchema = z.object({
             command: z.string(),
             args: z.array(z.string()).default([]),
             env: z.record(z.string(), z.string()).default({}),
+            /** Variables of this process that the server also gets. It sees no others, so our secrets stay here. */
+            passEnv: z.array(z.string()).optional(),
             /** Added to the instructions that the server itself gives the model. */
             instructions: z.string().optional(),
             /**
@@ -34,7 +36,9 @@ export const { mcpServers } = configSchema.parse(
     JSON.parse(readFileSync(new URL("../../mcp.json", import.meta.url), "utf8")),
 );
 
-const canUseTools = (user: { email: string }): boolean => env.TOOLS_ALLOWED_EMAILS.includes(user.email);
+/** "*" allows every account. */
+const canUseTools = (user: { email: string }): boolean =>
+    env.TOOLS_ALLOWED_EMAILS.includes("*") || env.TOOLS_ALLOWED_EMAILS.includes(user.email);
 
 export function listToolServers(user: { email: string }) {
     if (!canUseTools(user)) return [];
@@ -53,7 +57,10 @@ export async function startToolServer(id: string) {
         transport: new StdioTransport({
             command: config.command,
             args: config.args,
-            env: config.env,
+            env: {
+                ...Object.fromEntries((config.passEnv ?? []).flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : []))),
+                ...config.env,
+            },
             stderr: "ignore",
         }),
     });

@@ -10,6 +10,8 @@ export const requestLogger = pinoHttp({
         res.setHeader("X-Request-Id", id);
         return id;
     },
+    // Docker asks every few seconds
+    autoLogging: { ignore: (req) => req.url === "/health" },
     customLogLevel: (_req, res, error) => {
         if (error || res.statusCode >= 500) return "error";
         return res.statusCode >= 400 ? "warn" : "info";

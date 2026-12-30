@@ -1,4 +1,93 @@
+# Runs everything except Blender, which is a desktop app. The model runs in Docker Model Runner, which can use a Mac's GPU.
+name: harness
+
 services:
+  # The only service that other devices can reach
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      # Docker Desktop opens ports below 1024, such as 443, to the network only with admin rights
+      - "${HTTPS_PORT:-3443}:${HTTPS_PORT:-3443}"
+      - "${HTTPS_PORT:-3443}:${HTTPS_PORT:-3443}/udp"
+    environment:
+      SITE_HOST: ${SITE_HOST:?set in .env}
+      SITE_IP: ${SITE_IP:?set in .env}
+      HTTPS_PORT: ${HTTPS_PORT:-3443}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      API_URL: http://api:3001
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/sign-in').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    init: true
+    env_file: apps/api/.env
+    # These replace the development values in apps/api/.env
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      BETTER_AUTH_URL: https://${SITE_HOST}:${HTTPS_PORT:-3443}
+      BETTER_AUTH_TRUSTED_ORIGINS: https://${SITE_HOST}:${HTTPS_PORT:-3443},https://${SITE_IP}:${HTTPS_PORT:-3443},https://localhost:${HTTPS_PORT:-3443}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://monitoring:4318
+      # Also allow other models on this machine, such as Ollama's
+      ALLOW_CUSTOM_LLM_URLS: "true"
+      HOST_MACHINE: host.docker.internal
+      VOICE_URL: http://voice:8880
+      BLENDER_MCP_HOST: host.docker.internal
+    # Sets these variables to the model's address and name
+    models:
+      llm:
+        endpoint_var: DOCKER_MODEL_URL
+        model_var: DOCKER_MODEL
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Speech for voice calls
+  voice:
+    build: apps/voice
+    restart: unless-stopped
+    init: true
+    ports:
+      # For "pnpm dev"
+      - "127.0.0.1:8880:8880"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8880/voices')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
   postgres:
     image: postgres:18
     restart: unless-stopped
@@ -49,6 +138,14 @@ services:
       - ./monitoring/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/harness.yaml:ro
       - ./monitoring/dashboards:/otel-lgtm/harness-dashboards:ro
 
+models:
+  llm:
+    model: ai/gemma4:12b-qat
+    # Room for a long chat with tools and pictures
+    context_size: 32768
+    # What Google recommends for Gemma
+    runtime_flags: ["--temp", "1.0", "--top-k", "64", "--top-p", "0.95"]
+
 configs:
   # Pre-registers the database in pgAdmin (only read on first startup)
   pgadmin_servers:
@@ -68,6 +165,7 @@ configs:
       }
 
 volumes:
+  caddy_data:
   postgres_data:
   pgadmin_data:
   monitoring_data:

@@ -1,6 +1,7 @@
 import type { MicVAD } from "@ricky0123/vad-web"
 
 import { api, getErrorMessage, parseApiError } from "@/lib/client-api"
+import { Camera } from "./camera"
 import { Speaker } from "./speaker"
 import { isFiller, nextSpeech } from "./speech-text"
 import { encodeWav } from "./wav"
@@ -13,6 +14,8 @@ export type CallState = {
   muted: boolean
   error: string | null
   startedAt: number | null
+  /** Set while the camera is on. */
+  camera: Camera | null
 }
 
 /** The part of the chat that a call needs. */
@@ -30,8 +33,13 @@ type CallOptions = {
   /**
    * Sends what the user said, stopping any reply that is still being written.
    * With `continued`, it belongs to the user's last message, because they only paused.
+   * `pictures` are data URLs from the camera, oldest first.
    */
-  onUserSpeech: (text: string, continued: boolean) => Promise<void>
+  onUserSpeech: (
+    text: string,
+    continued: boolean,
+    pictures: string[]
+  ) => Promise<void>
 }
 
 const greeting = "Hi! What can I help you with?"
@@ -39,6 +47,9 @@ const voiceSample = "Hi there! This is how I sound. What do you think?"
 /** Said when a reply takes long, so the line doesn't seem dead. */
 const holdOn = "One moment."
 const holdOnAfterMs = 3500
+/** Each turn sends the start and middle in low detail, to show movement, and the end in high detail. */
+const lowDetail = 512
+const highDetail = 768
 
 /** A voice call: listens for speech, sends it to the chat, and reads the replies aloud. */
 export class VoiceCall {
@@ -47,6 +58,7 @@ export class VoiceCall {
     muted: false,
     error: null,
     startedAt: null,
+    camera: null,
   }
   private readonly listeners = new Set<() => void>()
   private readonly speaker: Speaker
@@ -65,6 +77,9 @@ export class VoiceCall {
   private sending: Promise<void> = Promise.resolve()
   private holdOnTimer: ReturnType<typeof setTimeout> | undefined
   private ended = false
+  /** Taken every second while the user talks. */
+  private pictures: string[] = []
+  private pictureTimer: ReturnType<typeof setInterval> | undefined
 
   constructor(private readonly options: CallOptions) {
     // Browsers allow sound only if this starts from a click
@@ -129,6 +144,7 @@ export class VoiceCall {
   async setMuted(muted: boolean): Promise<void> {
     this.setState({ muted })
     this.hearing = false
+    clearInterval(this.pictureTimer)
     this.speaker.resume()
     this.refresh()
     try {
@@ -138,9 +154,34 @@ export class VoiceCall {
     }
   }
 
+  /** Turns the camera on or off, or switches to another one. */
+  async setCamera(on: boolean, deviceId?: string): Promise<void> {
+    this.state.camera?.close()
+    this.setState({ camera: null })
+    if (!on) return
+    try {
+      const camera = await Camera.open(deviceId)
+      // The call may have ended, or the button been pressed twice, in the meantime
+      if (this.ended || this.state.camera) return camera.close()
+      camera.onLost(() => {
+        if (this.state.camera === camera) this.setState({ camera: null })
+      })
+      this.setState({ camera, error: null })
+    } catch (error) {
+      if (!this.ended) this.setState({ error: describeCameraError(error) })
+    }
+  }
+
+  async switchCamera(): Promise<void> {
+    const next = await this.state.camera?.getNextId()
+    if (next) await this.setCamera(true, next)
+  }
+
   end(): void {
     if (this.ended) return
     this.ended = true
+    clearInterval(this.pictureTimer)
+    this.state.camera?.close()
     clearTimeout(this.holdOnTimer)
     this.speaker.close()
     void this.vad?.destroy()
@@ -178,6 +219,7 @@ export class VoiceCall {
     this.hearing = true
     // Only pause for now. It may be a cough.
     this.speaker.pause()
+    this.startPictures()
     this.refresh()
   }
 
@@ -185,6 +227,7 @@ export class VoiceCall {
     if (this.ended || !this.hearing) return
     this.hearing = false
     this.transcribing += 1
+    const pictures = this.finishPictures()
     this.refresh()
     try {
       const text = await transcribe(audio)
@@ -203,7 +246,7 @@ export class VoiceCall {
       this.setState({ error: null })
       // In order, in case the user says two things quickly
       this.sending = this.sending.then(() =>
-        this.options.onUserSpeech(text, continued)
+        this.options.onUserSpeech(text, continued, pictures)
       )
       await this.sending
       clearTimeout(this.holdOnTimer)
@@ -218,6 +261,27 @@ export class VoiceCall {
       this.transcribing -= 1
       if (!this.ended) this.update(this.chat)
     }
+  }
+
+  private startPictures(): void {
+    clearInterval(this.pictureTimer)
+    this.pictures = []
+    const take = () => {
+      const picture = this.state.camera?.capture(lowDetail)
+      if (picture) this.pictures.push(picture)
+    }
+    take()
+    this.pictureTimer = setInterval(take, 1000)
+  }
+
+  private finishPictures(): string[] {
+    clearInterval(this.pictureTimer)
+    const last = this.state.camera?.capture(highDetail)
+    // Turned off while talking, so the user may not want to share what it saw
+    if (!last) return []
+    const middle = Math.floor(this.pictures.length / 2)
+    const earlier = this.pictures.filter((_, i) => i === 0 || i === middle)
+    return [...earlier, last]
   }
 
   /** Never reads the rest of this reply, even if more of it arrives. */
@@ -277,4 +341,15 @@ function describeStartError(error: unknown): string {
       return "Browsers only allow the microphone on localhost or HTTPS."
   }
   return getErrorMessage(error)
+}
+
+function describeCameraError(error: unknown): string {
+  const name = error instanceof DOMException ? error.name : ""
+  if (name === "NotAllowedError")
+    return "Allow this site to use your camera, then turn it on again."
+  if (name === "NotFoundError" || name === "OverconstrainedError")
+    return "No camera found."
+  if (name === "NotReadableError")
+    return "Another app is using the camera. Close it, then try again."
+  return describeStartError(error)
 }

@@ -1,8 +1,0 @@
-{
-  "name": "voice",
-  "version": "0.0.1",
-  "private": true,
-  "scripts": {
-    "start": "HF_HUB_DISABLE_TELEMETRY=1 uv run --locked server.py"
-  }
-}

@@ -1,0 +1,16 @@
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+**/coverage
+**/certificates
+**/*.tsbuildinfo
+**/.env*
+**/.DS_Store
+**/*.pem
+apps/voice
+apps/web/public/voice
+.git
+.claude
+monitoring
+README.md

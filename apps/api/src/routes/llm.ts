@@ -5,6 +5,7 @@ import { chatMessagesSchema, streamChat } from "../llm/chat.js";
 import {
     createConnection,
     deleteConnection,
+    ensureDockerConnection,
     getConnection,
     listConnections,
     toPublicConnection,
@@ -20,6 +21,7 @@ import {
     providerIds,
     type ProviderSettings,
 } from "../llm/providers.js";
+import { env } from "../lib/env.js";
 import { listToolServers } from "../llm/tools.js";
 import { getAuth, requireAuth } from "../middleware/auth.js";
 
@@ -56,6 +58,8 @@ const settingsSchema = z
         if (info.apiKey === "required" && !input.apiKey) return fail("apiKey", "Enter an API key");
 
         const settings = { provider: input.provider, apiKey: info.apiKey === "none" ? null : (input.apiKey ?? null) };
+        // Users can't choose this address, so it also works where custom URLs are off
+        if (input.provider === "docker") return { ...settings, baseUrl: env.DOCKER_MODEL_URL };
         if (info.defaultBaseUrl === null) return { ...settings, baseUrl: null };
 
         const baseUrl = input.baseUrl ?? info.defaultBaseUrl;
@@ -111,7 +115,9 @@ llmRouter.post("/models", async (req, res) => {
 });
 
 llmRouter.get("/connections", async (req, res) => {
-    const rows = await listConnections(getAuth(req).user.id);
+    const { id } = getAuth(req).user;
+    await ensureDockerConnection(id);
+    const rows = await listConnections(id);
     res.json({ connections: rows.map(toPublicConnection) });
 });
 

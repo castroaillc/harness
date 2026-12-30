@@ -6,7 +6,7 @@ import type { LanguageModel } from "ai";
 import { z } from "zod";
 import { env } from "../lib/env.js";
 
-export const providerIds = ["ollama", "lmstudio", "anthropic", "openai", "google", "openai-compatible"] as const;
+export const providerIds = ["docker", "ollama", "lmstudio", "anthropic", "openai", "google", "openai-compatible"] as const;
 export type ProviderId = (typeof providerIds)[number];
 
 export type ProviderInfo = {
@@ -19,6 +19,7 @@ export type ProviderInfo = {
 };
 
 const providers: Record<ProviderId, Omit<ProviderInfo, "id">> = {
+    docker: { name: "Docker", kind: "local", apiKey: "none", defaultBaseUrl: null },
     ollama: { name: "Ollama", kind: "local", apiKey: "none", defaultBaseUrl: "http://localhost:11434/v1" },
     lmstudio: { name: "LM Studio", kind: "local", apiKey: "none", defaultBaseUrl: "http://localhost:1234/v1" },
     anthropic: { name: "Anthropic", kind: "cloud", apiKey: "required", defaultBaseUrl: null },
@@ -33,6 +34,8 @@ export function getProvider(id: ProviderId): ProviderInfo {
 
 /** Local and custom providers are only offered where the server may call user-chosen URLs. */
 export function isAvailable(id: ProviderId): boolean {
+    // Its address comes from the server, not from users
+    if (id === "docker") return env.DOCKER_MODEL !== undefined;
     return providers[id].kind === "cloud" || env.ALLOW_CUSTOM_LLM_URLS;
 }
 
@@ -46,6 +49,12 @@ export type ProviderSettings = {
     baseUrl: string | null;
     apiKey: string | null;
 };
+
+/** Users enter addresses as seen from this machine, but in a container "localhost" is something else. */
+export function reachable(url: string): string {
+    if (!env.HOST_MACHINE) return url;
+    return url.replace(/^(https?:\/\/)(?:localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/i, `$1${env.HOST_MACHINE}`);
+}
 
 /**
  * A fetch that removes the API key from error responses. Some providers repeat it in the message,
@@ -73,13 +82,14 @@ export function createModel({ provider, baseUrl, apiKey }: ProviderSettings, mod
             return createOpenAI({ apiKey: apiKey ?? "", fetch })(model);
         case "google":
             return createGoogle({ apiKey: apiKey ?? "", fetch })(model);
+        case "docker":
         case "ollama":
         case "lmstudio":
         case "openai-compatible":
             return createOpenAICompatible({
                 name: provider,
                 fetch,
-                baseURL: baseUrl ?? "",
+                baseURL: reachable(baseUrl ?? ""),
                 // Without this, streamed replies don't report token counts
                 includeUsage: true,
                 // Otherwise screenshots from tools are sent as long runs of base64 text
@@ -135,11 +145,12 @@ export async function listModels({ provider, baseUrl, apiKey }: ProviderSettings
                 .models.filter((model) => model.supportedGenerationMethods?.includes("generateContent"))
                 .map((model) => model.name.replace(/^models\//, ""));
         }
+        case "docker":
         case "ollama":
         case "lmstudio":
         case "openai-compatible": {
             const headers: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
-            return ids(await get(`${baseUrl}/models`, headers)).sort();
+            return ids(await get(`${reachable(baseUrl ?? "")}/models`, headers)).sort();
         }
     }
 }

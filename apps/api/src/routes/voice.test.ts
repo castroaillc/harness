@@ -64,7 +64,7 @@ it("returns speech", async () => {
     // From before it sent samples
     speechHeaders = {};
     const old = await agent.post("/api/voice/speak").send({ text: "Hi", voice: "" }).expect(422);
-    expect(old.body.error.message).toContain("Restart");
+    expect(old.body.error.message).toContain("Rebuild");
 });
 
 it("explains when the voice server is off, and hides its internal errors", async () => {
@@ -74,7 +74,7 @@ it("explains when the voice server is off, and hides its internal errors", async
     expect(failed.text).not.toContain("secret");
     env.VOICE_URL = "http://127.0.0.1:1";
     const off = await agent.get("/api/voice/voices").expect(422);
-    expect(off.body.error.message).toContain("pnpm voice");
+    expect(off.body.error.message).toContain("docker compose up -d voice");
 });
 
 it("loads local models ahead of time, but only the user's own", async () => {

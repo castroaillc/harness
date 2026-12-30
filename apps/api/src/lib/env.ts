@@ -11,6 +11,14 @@ const envSchema = z.object({
         .string()
         .refine((value) => Buffer.from(value, "base64").length === 32, "must be 32 bytes, base64-encoded"),
     ALLOW_CUSTOM_LLM_URLS: z.stringbool().optional(),
+    /** In a container, "localhost" is the container. This is the name of the machine it runs on. */
+    HOST_MACHINE: z.string().optional(),
+    /** The model that docker-compose.yml runs. Compose sets both. */
+    DOCKER_MODEL: z.string().optional(),
+    DOCKER_MODEL_URL: z
+        .url()
+        .default("http://localhost:12434/engines/v1")
+        .transform((url) => url.replace(/\/+$/, "")),
     OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
     LLM_TRACE_CONTENT: z.stringbool().optional(),
     // The LangSmith SDK also reads these and its other variables, such as LANGSMITH_ENDPOINT, by itself
